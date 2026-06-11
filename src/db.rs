@@ -19,6 +19,6 @@ pub async fn create_pool(config: &DatabaseConfig) -> Result<PgPool, sqlx::Error>
 
 pub async fn run_migrations(pool: &PgPool) -> Result<(), sqlx::Error> {
     let sql = include_str!("../migrations/001_create_locations.sql");
-    sqlx::query(sql).execute(pool).await?;
+    sqlx::raw_sql(sql).execute(pool).await?;
     Ok(())
 }
