@@ -11,19 +11,21 @@ A lightweight Rust HTTP server that receives location data from the [Owntracks](
                          │  Owntracks App    │
                          │  (Android)        │
                          └────────┬─────────┘
-                                  │ POST /api/pub
-                                  │ Basic Auth, JSON body
-                                  ▼
+                                   │ POST /pub
+                                   │ Basic Auth, JSON body
+                                   ▼
 ┌──────────────────────────────────────────────────────┐
 │                   Axum HTTP Server                    │
 │                                                      │
-│  POST /api/pub   → handle_pub()   → parse → upsert   │
-│  GET  /api/locations → handle_query() → select       │
-│  GET  /api/latest → handle_latest() → select         │
-│  GET  /health    → handle_health()     ← no auth     │
+│  GET  /         → root()                 ← no auth   │
+│  GET  /health   → health()               ← no auth   │
+│  POST /pub      → handle_pub()  → parse → upsert     │
+│  GET  /locations → handle_locations() → select       │
+│  GET  /latest   → handle_latest() → select           │
 │                                                      │
-│  Middleware: Basic Auth (all /api/* routes)           │
-│  Middleware: logging / CORS                           │
+│  Middleware: TraceLayer (INFO request logging)        │
+│  Middleware: Basic Auth (all except / and /health)    │
+│  Middleware: CorsLayer (permissive)                   │
 └──────────────────────┬───────────────────────────────┘
                        │ sqlx (async)
                        ▼
@@ -48,7 +50,7 @@ A lightweight Rust HTTP server that receives location data from the [Owntracks](
 ```
 owntracks-rs-server/
 ├── Cargo.toml
-├── config.toml
+├── config.example.toml        # 配置模板（config.toml 被 gitignore）
 ├── src/
 │   ├── main.rs
 │   ├── config.rs
@@ -57,13 +59,13 @@ owntracks-rs-server/
 │   ├── errors.rs
 │   └── handlers/
 │       ├── mod.rs
-│       ├── pub.rs
-│       └── query.rs
+│       ├── pub_handler.rs
+│       └── query_handler.rs
 ├── migrations/
 │   └── 001_create_locations.sql
 └── docs/
     ├── client/
-    └── superpowers/specs/
+    └── superpowers/
 ```
 
 ## Database Schema
@@ -107,7 +109,12 @@ CREATE INDEX idx_locations_tst ON locations (tst DESC);
 
 ## API Endpoints
 
-### `POST /api/pub` — Receive location data from Owntracks app
+### `GET /` — Root
+
+- **Auth**: None (public)
+- **Success response**: `200` + `{"status": "ok"}`
+
+### `POST /pub` — Receive location data from Owntracks app
 
 - **Auth**: Basic Auth required
 - **Headers**: `X-Limit-U`, `X-Limit-D` (optional, used for user/device identification)
@@ -119,7 +126,7 @@ CREATE INDEX idx_locations_tst ON locations (tst DESC);
 - **Success response**: `200` + `[]`
 - **Error response**: `400`/`401`/`500` + `{"error":"...","code":"..."}`
 
-### `GET /api/locations` — Query location history
+### `GET /locations` — Query location history
 
 - **Auth**: Basic Auth required
 - **Query params**:
@@ -152,7 +159,7 @@ CREATE INDEX idx_locations_tst ON locations (tst DESC);
   }
   ```
 
-### `GET /api/latest` — Get latest position per device for a user
+### `GET /latest` — Get latest position per device for a user
 
 - **Auth**: Basic Auth required
 - **Query params**:
@@ -180,19 +187,21 @@ File: `config.toml`
 ```toml
 [server]
 host = "0.0.0.0"
-port = 8080
+port = 5454
 
 [database]
 host = "localhost"
 port = 5432
 user = "owntracks"
-password = "your-password"
+password = "your-db-password"
 dbname = "owntracks"
 
 [auth]
 username = "owntracks"
 password = "your-api-password"
 ```
+
+`config.toml` is gitignored; use `config.example.toml` as a template.
 
 ## Error Handling
 
@@ -225,9 +234,10 @@ tokio = { version = "1", features = ["full"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sqlx = { version = "0.8", features = ["runtime-tokio", "postgres", "chrono"] }
-tower-http = { version = "0.5", features = ["cors", "auth"] }
+tower-http = { version = "0.5", features = ["cors", "auth", "trace"] }
 toml = "0.8"
 chrono = { version = "0.4", features = ["serde"] }
 tracing = "0.1"
 tracing-subscriber = "0.3"
+base64 = "0.22"
 ```
