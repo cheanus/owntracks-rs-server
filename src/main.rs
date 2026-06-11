@@ -40,7 +40,6 @@ async fn main() {
     let auth_password = config.auth.password.clone();
 
     let app = Router::new()
-        .route("/", get(root).post(root))
         .route("/pub", post(handlers::pub_handler::handle_pub))
         .route("/locations", get(handlers::query_handler::handle_locations))
         .route("/latest", get(handlers::query_handler::handle_latest))
@@ -71,7 +70,7 @@ async fn auth_middleware(
     expected_pass: &str,
 ) -> Result<Response, AppError> {
     let path = req.uri().path();
-    if path == "/health" || path == "/" {
+    if path == "/health" {
         return Ok(next.run(req).await);
     }
 
@@ -101,10 +100,6 @@ fn base64_decode(encoded: &str) -> Option<String> {
     let engine = base64::engine::general_purpose::STANDARD;
     let bytes = engine.decode(encoded.as_bytes()).ok()?;
     String::from_utf8(bytes).ok()
-}
-
-async fn root() -> Json<serde_json::Value> {
-    Json(json!({"status": "ok"}))
 }
 
 async fn health() -> Json<serde_json::Value> {

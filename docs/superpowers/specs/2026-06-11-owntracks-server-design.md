@@ -17,14 +17,13 @@ A lightweight Rust HTTP server that receives location data from the [Owntracks](
 ┌──────────────────────────────────────────────────────┐
 │                   Axum HTTP Server                    │
 │                                                      │
-│  GET  /         → root()                 ← no auth   │
 │  GET  /health   → health()               ← no auth   │
 │  POST /pub      → handle_pub()  → parse → upsert     │
 │  GET  /locations → handle_locations() → select       │
 │  GET  /latest   → handle_latest() → select           │
 │                                                      │
 │  Middleware: TraceLayer (INFO request logging)        │
-│  Middleware: Basic Auth (all except / and /health)    │
+│  Middleware: Basic Auth (all except /health)    │
 │  Middleware: CorsLayer (permissive)                   │
 └──────────────────────┬───────────────────────────────┘
                        │ sqlx (async)
@@ -108,11 +107,6 @@ CREATE INDEX idx_locations_tst ON locations (tst DESC);
 - `created_at` is server receive time
 
 ## API Endpoints
-
-### `GET /` — Root
-
-- **Auth**: None (public)
-- **Success response**: `200` + `{"status": "ok"}`
 
 ### `POST /pub` — Receive location data from Owntracks app
 
