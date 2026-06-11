@@ -1,0 +1,233 @@
+# Owntracks Rust Server — Design Specification
+
+## Overview
+
+A lightweight Rust HTTP server that receives location data from the [Owntracks](https://owntracks.org) Android app via HTTPS, stores it in PostgreSQL, and exposes readable query endpoints. Built for a single user running on a cloud server.
+
+## Architecture
+
+```
+                         ┌──────────────────┐
+                         │  Owntracks App    │
+                         │  (Android)        │
+                         └────────┬─────────┘
+                                  │ POST /api/pub
+                                  │ Basic Auth, JSON body
+                                  ▼
+┌──────────────────────────────────────────────────────┐
+│                   Axum HTTP Server                    │
+│                                                      │
+│  POST /api/pub   → handle_pub()   → parse → upsert   │
+│  GET  /api/locations → handle_query() → select       │
+│  GET  /api/latest → handle_latest() → select         │
+│  GET  /health    → handle_health()     ← no auth     │
+│                                                      │
+│  Middleware: Basic Auth (all /api/* routes)           │
+│  Middleware: logging / CORS                           │
+└──────────────────────┬───────────────────────────────┘
+                       │ sqlx (async)
+                       ▼
+              ┌──────────────────┐
+              │   PostgreSQL 16   │
+              │   (cloud server)  │
+              └──────────────────┘
+```
+
+## Key Decisions
+
+| Decision | Choice | Rationale |
+|----------|--------|-----------|
+| Web framework | **Axum** | Lightweight, tokio-native, minimal boilerplate |
+| DB driver | **sqlx** | Compile-time SQL checks, async, no ORM overhead |
+| Configuration | **TOML** | Standard Rust format, serde support |
+| Auth | **HTTP Basic Auth** | Owntracks natively supports it; sufficient for single user |
+| Serialization | **serde + serde_json** | Standard Rust ecosystem |
+
+## Project Structure
+
+```
+owntracks-rs-server/
+├── Cargo.toml
+├── config.toml
+├── src/
+│   ├── main.rs
+│   ├── config.rs
+│   ├── db.rs
+│   ├── models.rs
+│   ├── errors.rs
+│   └── handlers/
+│       ├── mod.rs
+│       ├── pub.rs
+│       └── query.rs
+├── migrations/
+│   └── 001_create_locations.sql
+└── docs/
+    ├── client/
+    └── superpowers/specs/
+```
+
+## Database Schema
+
+### `locations` table (primary)
+
+```sql
+CREATE TABLE locations (
+    id          BIGSERIAL PRIMARY KEY,
+    user_name   TEXT NOT NULL,
+    device      TEXT NOT NULL,
+    tst         TIMESTAMPTZ NOT NULL,
+    lat         DOUBLE PRECISION NOT NULL,
+    lon         DOUBLE PRECISION NOT NULL,
+    acc         INTEGER,
+    alt         INTEGER,
+    batt        INTEGER,
+    bs          SMALLINT,
+    cog         INTEGER,
+    vel         INTEGER,
+    vac         INTEGER,
+    tid         TEXT,
+    t           TEXT,
+    conn        TEXT,
+    tag         TEXT,
+    inregions   JSONB,
+    inrids      JSONB,
+    raw_json    JSONB NOT NULL,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+
+    CONSTRAINT uq_location UNIQUE NULLS NOT DISTINCT (user_name, device, tst)
+);
+
+CREATE INDEX idx_locations_user_device_tst ON locations (user_name, device, tst DESC);
+CREATE INDEX idx_locations_tst ON locations (tst DESC);
+```
+
+- `raw_json` stores the complete original payload for future reprocessing
+- `tst` is the Owntracks epoch timestamp (time of GPS fix)
+- `created_at` is server receive time
+
+## API Endpoints
+
+### `POST /api/pub` — Receive location data from Owntracks app
+
+- **Auth**: Basic Auth required
+- **Headers**: `X-Limit-U`, `X-Limit-D` (optional, used for user/device identification)
+- **Body**: Owntracks JSON payload (e.g., `{"_type":"location","lat":...,"lon":...,"tst":...}`)
+- **Behavior**:
+  - Empty payload → return 200 + `[]` (Owntracks friend deletion)
+  - Non-location `_type` → return 200 + `[]`, no DB write
+  - Valid location → upsert into `locations`, return 200 + `[]`
+- **Success response**: `200` + `[]`
+- **Error response**: `400`/`401`/`500` + `{"error":"...","code":"..."}`
+
+### `GET /api/locations` — Query location history
+
+- **Auth**: Basic Auth required
+- **Query params**:
+  - `user` (required) — username
+  - `device` (optional) — device name; omitting queries all devices for the user
+  - `from` (optional) — Unix timestamp lower bound
+  - `to` (optional) — Unix timestamp upper bound
+  - `limit` (optional, default 100, max 1000) — max results
+  - `format` (optional, default `"json"` or `"geojson"`)
+- **Success response** (json format):
+  ```json
+  [
+    {
+      "id": 1, "user": "jane", "device": "phone",
+      "tst": 1700000000, "lat": 48.856826, "lon": 2.292713,
+      "acc": 10, "alt": 35, "batt": 85, "vel": 0,
+      "tid": "JJ", "t": "p", "conn": "w"
+    }
+  ]
+  ```
+- **Success response** (geojson format):
+  ```json
+  {
+    "type": "FeatureCollection",
+    "features": [{
+      "type": "Feature",
+      "geometry": { "type": "Point", "coordinates": [2.292713, 48.856826] },
+      "properties": { "tst": 1700000000, "device": "phone", "batt": 85 }
+    }]
+  }
+  ```
+
+### `GET /api/latest` — Get latest position per device for a user
+
+- **Auth**: Basic Auth required
+- **Query params**:
+  - `user` (required) — username
+- **Success response**:
+  ```json
+  [
+    {
+      "device": "phone",
+      "tst": 1700000000, "lat": 48.856826, "lon": 2.292713,
+      "batt": 85, "tid": "JJ"
+    }
+  ]
+  ```
+
+### `GET /health` — Health check
+
+- **Auth**: None (public)
+- **Success response**: `200` + `{"status": "ok"}`
+
+## Configuration
+
+File: `config.toml`
+
+```toml
+[server]
+host = "0.0.0.0"
+port = 8080
+
+[database]
+host = "localhost"
+port = 5432
+user = "owntracks"
+password = "your-password"
+dbname = "owntracks"
+
+[auth]
+username = "owntracks"
+password = "your-api-password"
+```
+
+## Error Handling
+
+| Scenario | Status | Code |
+|----------|--------|------|
+| Invalid/missing Basic Auth | 401 | `UNAUTHORIZED` |
+| Invalid JSON body | 400 | `INVALID_JSON` |
+| Missing lat/lon/tst in location | 400 | `MISSING_FIELDS` |
+| DB connection failure | 500 | `DB_ERROR` |
+| Invalid query parameters | 400 | `INVALID_PARAMS` |
+
+Response format: `{"error": "<message>", "code": "<CODE>"}`
+
+## Out of Scope (v1)
+
+- Encrypted payload (`_type=encrypted`) decryption
+- Non-location message types (transition, waypoint, card, etc.)
+- Friend/card return in HTTP response
+- MQTT support
+- WebSocket / real-time push
+- Rate limiting
+- HTTPS termination (expected to run behind nginx/caddy)
+
+## Dependencies (Cargo.toml)
+
+```toml
+[dependencies]
+axum = "0.7"
+tokio = { version = "1", features = ["full"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sqlx = { version = "0.8", features = ["runtime-tokio", "postgres", "chrono"] }
+tower-http = { version = "0.5", features = ["cors", "auth"] }
+toml = "0.8"
+chrono = { version = "0.4", features = ["serde"] }
+tracing = "0.1"
+tracing-subscriber = "0.3"
+```

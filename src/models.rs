@@ -1,0 +1,135 @@
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+use sqlx::FromRow;
+
+#[derive(Debug, Deserialize)]
+pub struct OwntracksPayload {
+    #[serde(rename = "_type")]
+    pub _type: String,
+    pub lat: Option<f64>,
+    pub lon: Option<f64>,
+    pub tst: Option<i64>,
+    pub acc: Option<i32>,
+    pub alt: Option<i32>,
+    pub batt: Option<i32>,
+    pub bs: Option<i16>,
+    pub cog: Option<i32>,
+    pub vel: Option<i32>,
+    pub vac: Option<i32>,
+    pub tid: Option<String>,
+    pub t: Option<String>,
+    pub conn: Option<String>,
+    pub tag: Option<String>,
+    pub inregions: Option<serde_json::Value>,
+    pub inrids: Option<serde_json::Value>,
+    pub topic: Option<String>,
+}
+
+#[derive(Debug, FromRow, Serialize)]
+pub struct Location {
+    pub id: i64,
+    pub user_name: String,
+    pub device: String,
+    pub tst: DateTime<Utc>,
+    pub lat: f64,
+    pub lon: f64,
+    pub acc: Option<i32>,
+    pub alt: Option<i32>,
+    pub batt: Option<i32>,
+    pub bs: Option<i16>,
+    pub cog: Option<i32>,
+    pub vel: Option<i32>,
+    pub vac: Option<i32>,
+    pub tid: Option<String>,
+    pub t: Option<String>,
+    pub conn: Option<String>,
+    pub tag: Option<String>,
+    pub inregions: Option<serde_json::Value>,
+    pub inrids: Option<serde_json::Value>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct LocationResponse {
+    pub id: i64,
+    pub user: String,
+    pub device: String,
+    pub tst: i64,
+    pub lat: f64,
+    pub lon: f64,
+    pub acc: Option<i32>,
+    pub alt: Option<i32>,
+    pub batt: Option<i32>,
+    pub cog: Option<i32>,
+    pub vel: Option<i32>,
+    pub tid: Option<String>,
+    pub t: Option<String>,
+    pub conn: Option<String>,
+}
+
+impl From<Location> for LocationResponse {
+    fn from(l: Location) -> Self {
+        LocationResponse {
+            id: l.id,
+            user: l.user_name,
+            device: l.device,
+            tst: l.tst.timestamp(),
+            lat: l.lat,
+            lon: l.lon,
+            acc: l.acc,
+            alt: l.alt,
+            batt: l.batt,
+            cog: l.cog,
+            vel: l.vel,
+            tid: l.tid,
+            t: l.t,
+            conn: l.conn,
+        }
+    }
+}
+
+#[derive(Debug, Serialize, FromRow)]
+pub struct LatestLocation {
+    pub device: String,
+    pub tst: DateTime<Utc>,
+    pub lat: f64,
+    pub lon: f64,
+    pub batt: Option<i32>,
+    pub tid: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct GeoJsonFeatureCollection {
+    #[serde(rename = "type")]
+    pub geojson_type: String,
+    pub features: Vec<GeoJsonFeature>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct GeoJsonFeature {
+    #[serde(rename = "type")]
+    pub feature_type: String,
+    pub geometry: GeoJsonGeometry,
+    pub properties: serde_json::Value,
+}
+
+#[derive(Debug, Serialize)]
+pub struct GeoJsonGeometry {
+    #[serde(rename = "type")]
+    pub geometry_type: String,
+    pub coordinates: [f64; 2],
+}
+
+#[derive(Debug, Deserialize)]
+pub struct LocationQuery {
+    pub user: String,
+    pub device: Option<String>,
+    pub from: Option<i64>,
+    pub to: Option<i64>,
+    pub limit: Option<i64>,
+    pub format: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct LatestQuery {
+    pub user: String,
+}
