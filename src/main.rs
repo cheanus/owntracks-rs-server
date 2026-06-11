@@ -15,6 +15,7 @@ use axum::{Json, Router};
 use serde_json::json;
 use tokio::net::TcpListener;
 use tower_http::cors::CorsLayer;
+use tower_http::trace::TraceLayer;
 use tracing_subscriber;
 
 use config::Config;
@@ -39,10 +40,12 @@ async fn main() {
     let auth_password = config.auth.password.clone();
 
     let app = Router::new()
-        .route("/api/pub", post(handlers::pub_handler::handle_pub))
-        .route("/api/locations", get(handlers::query_handler::handle_locations))
-        .route("/api/latest", get(handlers::query_handler::handle_latest))
+        .route("/", get(root))
+        .route("/pub", post(handlers::pub_handler::handle_pub))
+        .route("/locations", get(handlers::query_handler::handle_locations))
+        .route("/latest", get(handlers::query_handler::handle_latest))
         .route("/health", get(health))
+        .layer(TraceLayer::new_for_http())
         .layer(middleware::from_fn(move |req: Request, next: Next| {
             let username = auth_username.clone();
             let password = auth_password.clone();
@@ -67,7 +70,8 @@ async fn auth_middleware(
     expected_user: &str,
     expected_pass: &str,
 ) -> Result<Response, AppError> {
-    if req.uri().path() == "/health" {
+    let path = req.uri().path();
+    if path == "/health" || path == "/" {
         return Ok(next.run(req).await);
     }
 
@@ -97,6 +101,10 @@ fn base64_decode(encoded: &str) -> Option<String> {
     let engine = base64::engine::general_purpose::STANDARD;
     let bytes = engine.decode(encoded.as_bytes()).ok()?;
     String::from_utf8(bytes).ok()
+}
+
+async fn root() -> Json<serde_json::Value> {
+    Json(json!({"status": "ok"}))
 }
 
 async fn health() -> Json<serde_json::Value> {
