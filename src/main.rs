@@ -40,7 +40,7 @@ async fn main() {
     let auth_password = config.auth.password.clone();
 
     let app = Router::new()
-        .route("/", get(root))
+        .route("/", get(root).post(root))
         .route("/pub", post(handlers::pub_handler::handle_pub))
         .route("/locations", get(handlers::query_handler::handle_locations))
         .route("/latest", get(handlers::query_handler::handle_latest))
