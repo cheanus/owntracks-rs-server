@@ -19,8 +19,10 @@ A lightweight Rust HTTP server that receives location data from the [Owntracks](
 │                                                      │
 │  GET  /health   → health()               ← no auth   │
 │  POST /pub      → handle_pub()  → parse → upsert     │
-│  GET  /locations → handle_locations() → select       │
-│  GET  /latest   → handle_latest() → select           │
+│  GET  /locations   → handle_locations() → select       │
+│  GET  /latest      → handle_latest() → select           │
+│  GET  /transitions → handle_transitions() → select      │
+│  GET  /waypoints   → handle_waypoints() → select        │
 │                                                      │
 │  Middleware: TraceLayer (INFO request logging)        │
 │  Middleware: Basic Auth (all except /health)    │
@@ -61,7 +63,8 @@ owntracks-rs-server/
 │       ├── pub_handler.rs
 │       └── query_handler.rs
 ├── migrations/
-│   └── 001_create_locations.sql
+│   ├── 001_create_locations.sql
+│   └── 002_create_transitions_and_waypoints.sql
 └── docs/
     ├── client/
     └── superpowers/
@@ -106,17 +109,66 @@ CREATE INDEX idx_locations_tst ON locations (tst DESC);
 - `tst` is the Owntracks epoch timestamp (time of GPS fix)
 - `created_at` is server receive time
 
+### `transitions` table (geofence events)
+
+```sql
+CREATE TABLE transitions (
+    id          BIGSERIAL PRIMARY KEY,
+    user_name   TEXT NOT NULL,
+    device      TEXT NOT NULL,
+    event       TEXT NOT NULL,         -- "enter" or "leave"
+    descr       TEXT,                   -- waypoint name
+    lat         DOUBLE PRECISION,
+    lon         DOUBLE PRECISION,
+    tst         TIMESTAMPTZ NOT NULL,
+    wtst        TIMESTAMPTZ,            -- waypoint creation time
+    t           TEXT,                    -- trigger type (c/b/l)
+    rid         TEXT,                    -- region ID
+    acc         INTEGER,
+    tid         TEXT,
+    raw_json    JSONB NOT NULL,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+
+    CONSTRAINT uq_transition UNIQUE NULLS NOT DISTINCT (user_name, device, tst, rid)
+);
+```
+
+### `waypoints` table (region definitions)
+
+```sql
+CREATE TABLE waypoints (
+    id          BIGSERIAL PRIMARY KEY,
+    user_name   TEXT NOT NULL,
+    device      TEXT NOT NULL,
+    descr       TEXT NOT NULL,           -- waypoint name (unique per user+device)
+    lat         DOUBLE PRECISION,
+    lon         DOUBLE PRECISION,
+    rad         INTEGER,                 -- radius (meters)
+    tst         TIMESTAMPTZ NOT NULL,
+    rid         TEXT,                     -- region ID
+    uuid        TEXT,                     -- BLE beacon UUID (iOS)
+    major       INTEGER,
+    minor       INTEGER,
+    raw_json    JSONB NOT NULL,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+
+    CONSTRAINT uq_waypoint UNIQUE NULLS NOT DISTINCT (user_name, device, descr)
+);
+```
+
 ## API Endpoints
 
-### `POST /pub` — Receive location data from Owntracks app
+### `POST /pub` — Receive location, transition, and waypoint data from Owntracks app
 
 - **Auth**: Basic Auth required
 - **Headers**: `X-Limit-U`, `X-Limit-D` (optional, used for user/device identification)
-- **Body**: Owntracks JSON payload (e.g., `{"_type":"location","lat":...,"lon":...,"tst":...}`)
+- **Body**: Owntracks JSON payload (e.g., `{"_type":"location",...}` or `{"_type":"transition",...}` or `{"_type":"waypoint",...}`)
 - **Behavior**:
   - Empty payload → return 200 + `[]` (Owntracks friend deletion)
-  - Non-location `_type` → return 200 + `[]`, no DB write
-  - Valid location → upsert into `locations`, return 200 + `[]`
+  - Unknown `_type` → return 200 + `[]`, no DB write
+  - `location` → upsert into `locations`, return 200 + `[]`
+  - `transition` → upsert into `transitions`, return 200 + `[]`
+  - `waypoint` → upsert into `waypoints` (update on conflict by `desc`), return 200 + `[]`
 - **Success response**: `200` + `[]`
 - **Error response**: `400`/`401`/`500` + `{"error":"...","code":"..."}`
 
@@ -186,6 +238,53 @@ CREATE INDEX idx_locations_tst ON locations (tst DESC);
   ]
   ```
 
+### `GET /transitions` — Query geofence transition events
+
+- **Auth**: Basic Auth required
+- **Query params**:
+  - `user` (required) — username
+  - `device` (optional) — device name; omitting queries all devices for the user
+  - `from` (optional) — Unix timestamp lower bound
+  - `to` (optional) — Unix timestamp upper bound
+  - `limit` (optional, default 100, max 1000) — max results
+  - `format` (optional, `"json"` or `"geojson"`)
+- **Success response** (json format):
+  ```json
+  [{
+    "id": 1, "user": "jane", "device": "phone",
+    "event": "enter", "desc": "Home",
+    "lat": 48.8568, "lon": 2.2927,
+    "tst": 1700000000, "wtst": 1699990000,
+    "rid": "abc123", "t": "c"
+  }]
+  ```
+- **Success response** (geojson format):
+  ```json
+  {
+    "type": "FeatureCollection",
+    "features": [{
+      "type": "Feature",
+      "geometry": { "type": "Point", "coordinates": [2.2927, 48.8568] },
+      "properties": { "tst": 1700000000, "device": "phone", "event": "enter", "desc": "Home" }
+    }]
+  }
+  ```
+
+### `GET /waypoints` — Query configured waypoints (regions)
+
+- **Auth**: Basic Auth required
+- **Query params**:
+  - `user` (required) — username
+  - `device` (optional) — device name
+- **Success response**:
+  ```json
+  [{
+    "id": 1, "user": "jane", "device": "phone",
+    "desc": "Home", "lat": 48.8568, "lon": 2.2927, "rad": 100,
+    "tst": 1699990000, "rid": "abc123"
+  }]
+  ```
+
 ### `GET /health` — Health check
 
 - **Auth**: None (public)
@@ -229,7 +328,7 @@ Response format: `{"error": "<message>", "code": "<CODE>"}`
 ## Out of Scope (v1)
 
 - Encrypted payload (`_type=encrypted`) decryption
-- Non-location message types (transition, waypoint, card, etc.)
+- `_type=card`, `_type=steps`, `_type=beacon`, `_type=status`, `_type=configuration` processing
 - Friend/card return in HTTP response
 - MQTT support
 - WebSocket / real-time push

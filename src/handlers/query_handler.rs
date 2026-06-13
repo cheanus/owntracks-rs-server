@@ -7,7 +7,8 @@ use std::collections::HashMap;
 use crate::errors::AppError;
 use crate::models::{
     GeoJsonFeature, GeoJsonFeatureCollection, GeoJsonGeometry, LatestLocation, LatestQuery,
-    Location, LocationQuery, LocationResponse,
+    Location, LocationQuery, LocationResponse, TransitionQuery, TransitionResponse,
+    TransitionRow, WaypointQuery, WaypointResponse, WaypointRow,
 };
 
 pub async fn handle_locations(
@@ -161,4 +162,124 @@ pub async fn handle_latest(
         .collect();
 
     Ok(Json(json!(result)))
+}
+
+pub async fn handle_transitions(
+    State(pool): State<PgPool>,
+    Query(params): Query<TransitionQuery>,
+) -> Result<Json<Value>, AppError> {
+    let limit = params.limit.unwrap_or(100).min(1000);
+
+    let transitions = if let Some(ref device) = params.device {
+        sqlx::query_as::<_, TransitionRow>(
+            r#"
+            SELECT id, user_name, device, event, descr, lat, lon, tst, wtst, t, rid, acc, tid
+            FROM transitions
+            WHERE user_name = $1 AND device = $2
+              AND ($3::bigint IS NULL OR tst >= to_timestamp($3::double precision))
+              AND ($4::bigint IS NULL OR tst <= to_timestamp($4::double precision))
+            ORDER BY tst DESC
+            LIMIT $5
+            "#,
+        )
+        .bind(&params.user)
+        .bind(device)
+        .bind(params.from)
+        .bind(params.to)
+        .bind(limit)
+        .fetch_all(&pool)
+        .await?
+    } else {
+        sqlx::query_as::<_, TransitionRow>(
+            r#"
+            SELECT id, user_name, device, event, descr, lat, lon, tst, wtst, t, rid, acc, tid
+            FROM transitions
+            WHERE user_name = $1
+              AND ($2::bigint IS NULL OR tst >= to_timestamp($2::double precision))
+              AND ($3::bigint IS NULL OR tst <= to_timestamp($3::double precision))
+            ORDER BY tst DESC
+            LIMIT $4
+            "#,
+        )
+        .bind(&params.user)
+        .bind(params.from)
+        .bind(params.to)
+        .bind(limit)
+        .fetch_all(&pool)
+        .await?
+    };
+
+    let use_geojson = params.format.as_deref() == Some("geojson");
+
+    if use_geojson {
+        let features: Vec<GeoJsonFeature> = transitions
+            .into_iter()
+            .map(|t| {
+                let (lon, lat) = match (t.lon, t.lat) {
+                    (Some(lon), Some(lat)) => (lon, lat),
+                    _ => (0.0, 0.0),
+                };
+                GeoJsonFeature {
+                    feature_type: "Feature".to_string(),
+                    geometry: GeoJsonGeometry::Point {
+                        coordinates: [lon, lat],
+                    },
+                    properties: json!({
+                        "tst": t.tst.timestamp(),
+                        "device": t.device,
+                        "user": t.user_name,
+                        "event": t.event,
+                        "desc": t.descr,
+                        "wtst": t.wtst.map(|ts| ts.timestamp()),
+                        "rid": t.rid,
+                        "t": t.t,
+                    }),
+                }
+            })
+            .collect();
+
+        Ok(Json(json!(GeoJsonFeatureCollection {
+            geojson_type: "FeatureCollection".to_string(),
+            features,
+        })))
+    } else {
+        let responses: Vec<TransitionResponse> =
+            transitions.into_iter().map(Into::into).collect();
+        Ok(Json(json!(responses)))
+    }
+}
+
+pub async fn handle_waypoints(
+    State(pool): State<PgPool>,
+    Query(params): Query<WaypointQuery>,
+) -> Result<Json<Value>, AppError> {
+    let waypoints = if let Some(ref device) = params.device {
+        sqlx::query_as::<_, WaypointRow>(
+            r#"
+            SELECT id, user_name, device, descr, lat, lon, rad, tst, rid, uuid, major, minor
+            FROM waypoints
+            WHERE user_name = $1 AND device = $2
+            ORDER BY descr
+            "#,
+        )
+        .bind(&params.user)
+        .bind(device)
+        .fetch_all(&pool)
+        .await?
+    } else {
+        sqlx::query_as::<_, WaypointRow>(
+            r#"
+            SELECT id, user_name, device, descr, lat, lon, rad, tst, rid, uuid, major, minor
+            FROM waypoints
+            WHERE user_name = $1
+            ORDER BY device, descr
+            "#,
+        )
+        .bind(&params.user)
+        .fetch_all(&pool)
+        .await?
+    };
+
+    let responses: Vec<WaypointResponse> = waypoints.into_iter().map(Into::into).collect();
+    Ok(Json(json!(responses)))
 }

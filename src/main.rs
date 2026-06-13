@@ -42,6 +42,8 @@ async fn main() {
         .route("/pub", post(handlers::pub_handler::handle_pub))
         .route("/locations", get(handlers::query_handler::handle_locations))
         .route("/latest", get(handlers::query_handler::handle_latest))
+        .route("/transitions", get(handlers::query_handler::handle_transitions))
+        .route("/waypoints", get(handlers::query_handler::handle_waypoints))
         .route("/health", get(health))
         .layer(TraceLayer::new_for_http())
         .layer(middleware::from_fn(move |req: Request, next: Next| {

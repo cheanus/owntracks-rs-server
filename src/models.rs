@@ -133,3 +133,157 @@ pub struct LocationQuery {
 pub struct LatestQuery {
     pub user: String,
 }
+
+#[derive(Debug, Deserialize)]
+pub struct TransitionPayload {
+    #[serde(rename = "_type")]
+    pub _type: String,
+    pub event: Option<String>,
+    pub desc: Option<String>,
+    pub lat: Option<f64>,
+    pub lon: Option<f64>,
+    pub tst: Option<i64>,
+    pub wtst: Option<i64>,
+    pub t: Option<String>,
+    pub rid: Option<String>,
+    pub acc: Option<i32>,
+    pub tid: Option<String>,
+    pub topic: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct WaypointPayload {
+    #[serde(rename = "_type")]
+    pub _type: String,
+    pub desc: Option<String>,
+    pub lat: Option<f64>,
+    pub lon: Option<f64>,
+    pub rad: Option<i32>,
+    pub tst: Option<i64>,
+    pub rid: Option<String>,
+    pub uuid: Option<String>,
+    pub major: Option<i32>,
+    pub minor: Option<i32>,
+    pub topic: Option<String>,
+}
+
+#[derive(Debug, FromRow, Serialize)]
+pub struct TransitionRow {
+    pub id: i64,
+    pub user_name: String,
+    pub device: String,
+    pub event: String,
+    pub descr: Option<String>,
+    pub lat: Option<f64>,
+    pub lon: Option<f64>,
+    pub tst: DateTime<Utc>,
+    pub wtst: Option<DateTime<Utc>>,
+    pub t: Option<String>,
+    pub rid: Option<String>,
+    pub acc: Option<i32>,
+    pub tid: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct TransitionResponse {
+    pub id: i64,
+    pub user: String,
+    pub device: String,
+    pub event: String,
+    pub desc: Option<String>,
+    pub lat: Option<f64>,
+    pub lon: Option<f64>,
+    pub tst: i64,
+    pub wtst: Option<i64>,
+    pub t: Option<String>,
+    pub rid: Option<String>,
+    pub acc: Option<i32>,
+    pub tid: Option<String>,
+}
+
+impl From<TransitionRow> for TransitionResponse {
+    fn from(t: TransitionRow) -> Self {
+        TransitionResponse {
+            id: t.id,
+            user: t.user_name,
+            device: t.device,
+            event: t.event,
+            desc: t.descr,
+            lat: t.lat,
+            lon: t.lon,
+            tst: t.tst.timestamp(),
+            wtst: t.wtst.map(|ts| ts.timestamp()),
+            t: t.t,
+            rid: t.rid,
+            acc: t.acc,
+            tid: t.tid,
+        }
+    }
+}
+
+#[derive(Debug, FromRow, Serialize)]
+pub struct WaypointRow {
+    pub id: i64,
+    pub user_name: String,
+    pub device: String,
+    pub descr: String,
+    pub lat: Option<f64>,
+    pub lon: Option<f64>,
+    pub rad: Option<i32>,
+    pub tst: DateTime<Utc>,
+    pub rid: Option<String>,
+    pub uuid: Option<String>,
+    pub major: Option<i32>,
+    pub minor: Option<i32>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct WaypointResponse {
+    pub id: i64,
+    pub user: String,
+    pub device: String,
+    pub desc: String,
+    pub lat: Option<f64>,
+    pub lon: Option<f64>,
+    pub rad: Option<i32>,
+    pub tst: i64,
+    pub rid: Option<String>,
+    pub uuid: Option<String>,
+    pub major: Option<i32>,
+    pub minor: Option<i32>,
+}
+
+impl From<WaypointRow> for WaypointResponse {
+    fn from(w: WaypointRow) -> Self {
+        WaypointResponse {
+            id: w.id,
+            user: w.user_name,
+            device: w.device,
+            desc: w.descr,
+            lat: w.lat,
+            lon: w.lon,
+            rad: w.rad,
+            tst: w.tst.timestamp(),
+            rid: w.rid,
+            uuid: w.uuid,
+            major: w.major,
+            minor: w.minor,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct TransitionQuery {
+    pub user: String,
+    pub device: Option<String>,
+    pub from: Option<i64>,
+    pub to: Option<i64>,
+    pub limit: Option<i64>,
+    pub format: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct WaypointQuery {
+    pub user: String,
+    pub device: Option<String>,
+}
