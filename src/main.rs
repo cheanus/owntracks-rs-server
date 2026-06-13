@@ -16,7 +16,6 @@ use serde_json::json;
 use tokio::net::TcpListener;
 use tower_http::cors::CorsLayer;
 use tower_http::trace::TraceLayer;
-use tracing_subscriber;
 
 use config::Config;
 use errors::AppError;
@@ -79,11 +78,9 @@ async fn auth_middleware(
         .get(AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.strip_prefix("Basic "))
-        .and_then(|v| base64_decode(v))
+        .and_then(base64_decode)
         .and_then(|decoded| {
-            let mut parts = decoded.splitn(2, ':');
-            let user = parts.next()?;
-            let pass = parts.next()?;
+            let (user, pass) = decoded.split_once(':')?;
             Some((user.to_string(), pass.to_string()))
         });
 

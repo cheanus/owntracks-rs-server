@@ -2,6 +2,7 @@ use axum::extract::{Query, State};
 use axum::Json;
 use serde_json::{json, Value};
 use sqlx::PgPool;
+use std::collections::HashMap;
 
 use crate::errors::AppError;
 use crate::models::{
@@ -23,7 +24,7 @@ pub async fn handle_locations(
             WHERE user_name = $1 AND device = $2
               AND ($3::bigint IS NULL OR tst >= to_timestamp($3::double precision))
               AND ($4::bigint IS NULL OR tst <= to_timestamp($4::double precision))
-            ORDER BY tst DESC
+            ORDER BY tst ASC
             LIMIT $5
             "#,
         )
@@ -42,7 +43,7 @@ pub async fn handle_locations(
             WHERE user_name = $1
               AND ($2::bigint IS NULL OR tst >= to_timestamp($2::double precision))
               AND ($3::bigint IS NULL OR tst <= to_timestamp($3::double precision))
-            ORDER BY tst DESC
+            ORDER BY tst ASC
             LIMIT $4
             "#,
         )
@@ -57,26 +58,66 @@ pub async fn handle_locations(
     let use_geojson = params.format.as_deref() == Some("geojson");
 
     if use_geojson {
-        let features: Vec<GeoJsonFeature> = locations
-            .into_iter()
-            .map(|l| GeoJsonFeature {
+        let mut grouped: HashMap<String, Vec<Location>> = HashMap::new();
+        for l in locations {
+            grouped.entry(l.device.clone()).or_default().push(l);
+        }
+
+        let mut features = Vec::new();
+
+        for (device, device_locations) in &grouped {
+            let user_name = device_locations
+                .first()
+                .map(|l| l.user_name.as_str())
+                .unwrap_or("");
+
+            let coords: Vec<[f64; 2]> = device_locations
+                .iter()
+                .map(|l| [l.lon, l.lat])
+                .collect();
+
+            let first_tst = device_locations
+                .first()
+                .map(|l| l.tst.timestamp())
+                .unwrap_or(0);
+            let last_tst = device_locations
+                .last()
+                .map(|l| l.tst.timestamp())
+                .unwrap_or(0);
+
+            features.push(GeoJsonFeature {
                 feature_type: "Feature".to_string(),
-                geometry: GeoJsonGeometry {
-                    geometry_type: "Point".to_string(),
-                    coordinates: [l.lon, l.lat],
+                geometry: GeoJsonGeometry::LineString {
+                    coordinates: coords,
                 },
                 properties: json!({
-                    "tst": l.tst.timestamp(),
-                    "device": l.device,
-                    "user": l.user_name,
-                    "batt": l.batt,
-                    "acc": l.acc,
-                    "alt": l.alt,
-                    "vel": l.vel,
-                    "tid": l.tid,
+                    "user": user_name,
+                    "device": device,
+                    "from_tst": first_tst,
+                    "to_tst": last_tst,
+                    "count": device_locations.len(),
                 }),
-            })
-            .collect();
+            });
+
+            for l in device_locations {
+                features.push(GeoJsonFeature {
+                    feature_type: "Feature".to_string(),
+                    geometry: GeoJsonGeometry::Point {
+                        coordinates: [l.lon, l.lat],
+                    },
+                    properties: json!({
+                        "tst": l.tst.timestamp(),
+                        "device": l.device,
+                        "user": l.user_name,
+                        "batt": l.batt,
+                        "acc": l.acc,
+                        "alt": l.alt,
+                        "vel": l.vel,
+                        "tid": l.tid,
+                    }),
+                });
+            }
+        }
 
         Ok(Json(json!(GeoJsonFeatureCollection {
             geojson_type: "FeatureCollection".to_string(),

@@ -129,7 +129,7 @@ CREATE INDEX idx_locations_tst ON locations (tst DESC);
   - `from` (optional) — Unix timestamp lower bound
   - `to` (optional) — Unix timestamp upper bound
   - `limit` (optional, default 100, max 1000) — max results
-  - `format` (optional, default `"json"` or `"geojson"`)
+  - `format` (optional, default `"json"`, or `"geojson"`) — results sorted by `tst ASC` for trajectory output
 - **Success response** (json format):
   ```json
   [
@@ -145,13 +145,30 @@ CREATE INDEX idx_locations_tst ON locations (tst DESC);
   ```json
   {
     "type": "FeatureCollection",
-    "features": [{
-      "type": "Feature",
-      "geometry": { "type": "Point", "coordinates": [2.292713, 48.856826] },
-      "properties": { "tst": 1700000000, "device": "phone", "batt": 85 }
-    }]
+    "features": [
+      {
+        "type": "Feature",
+        "geometry": {
+          "type": "LineString",
+          "coordinates": [[2.292713, 48.856826], [2.293715, 48.857828]]
+        },
+        "properties": {
+          "user": "jane",
+          "device": "phone",
+          "from_tst": 1700000000,
+          "to_tst": 1700000100,
+          "count": 2
+        }
+      },
+      {
+        "type": "Feature",
+        "geometry": { "type": "Point", "coordinates": [2.292713, 48.856826] },
+        "properties": { "tst": 1700000000, "device": "phone", "user": "jane", "batt": 85 }
+      }
+    ]
   }
   ```
+  Results are grouped by device and ordered by `tst` ascending. Each device group produces one `LineString` feature (trajectory line) plus individual `Point` features for each location.
 
 ### `GET /latest` — Get latest position per device for a user
 

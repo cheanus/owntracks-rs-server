@@ -113,10 +113,10 @@ pub struct GeoJsonFeature {
 }
 
 #[derive(Debug, Serialize)]
-pub struct GeoJsonGeometry {
-    #[serde(rename = "type")]
-    pub geometry_type: String,
-    pub coordinates: [f64; 2],
+#[serde(tag = "type")]
+pub enum GeoJsonGeometry {
+    Point { coordinates: [f64; 2] },
+    LineString { coordinates: Vec<[f64; 2]> },
 }
 
 #[derive(Debug, Deserialize)]
